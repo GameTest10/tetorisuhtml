@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>拡張テトリスゲーム（自動セーブ機能付き）</title>
+    <style>
+        body {
+            background: #1a1a1a;
+            color: #fff;
+            font-family: sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+            user-select: none;
+        }
+        #game-container {
+            display: flex;
+            align-items: flex-start;
+            position: relative;
+        }
+        #main-area {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        #score-board {
+            width: 100%;
+            background: #222;
+            border: 4px solid #444;
+            border-bottom: none;
+            box-sizing: border-box;
+            padding: 10px 15px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-top-left-radius: 8px;
+            border-top-right-radius: 8px;
+        }
+        .hiscore-box {
+            font-size: 14px;
+            color: #ffcc00;
+            font-weight: bold;
+        }
+        .current-score-box {
+            position: absolute;
+            left: 50%;
+            transform: translateX(-50%);
+            text-align: center;
+        }
+        .current-score-box .label {
+            font-size: 11px;
+            color: #aaa;
+            letter-spacing: 1px;
+        }
+        .current-score-box .value {
+            font-size: 24px;
+            font-weight: bold;
+            color: #00ffcc;
+        }
+        #play-area {
+            border: 4px solid #444;
+            background: #111;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.8);
+            border-bottom-left-radius: 8px;
+            border-bottom-right-radius: 8px;
+        }
+        #sidebar {
+            margin-left: 20px;
+            margin-top: 50px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+        .info-box {
+            background: #222;
+            border: 2px solid #444;
+            padding: 10px;
+            border-radius: 5px;
+            width: 120px;
+            text-align: center;
+        }
+        .next-title {
+            font-size: 14px;
+            margin-bottom: 5px;
+            color: #aaa;
+        }
+        canvas.next-canvas {
+            background: #111;
+            border: 1px solid #333;
+            margin-top: 5px;
+        }
+        #game-over-screen {
+            display: none;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            cursor: pointer;
+            z-index: 10;
+            border-radius: 8px;
+        }
+        #game-over-screen h1 {
+            color: #ff4a4a;
+            font-size: 32px;
+            margin-bottom: 10px;
+            text-shadow: 0 0 10px rgba(255,74,74,0.5);
+        }
+        #game-over-screen p {
+            color: #ddd;
+            font-size: 16px;
+            animation: blink 1.5s infinite;
+        }
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.3; }
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div id="main-area">
+        <div id="score-board">
+            <div class="hiscore-box">
+                <div>HI-SCORE</div>
+                <div id="hi-score">0</div>
+            </div>
+            <div class="current-score-box">
+                <div class="label">SCORE</div>
+                <div id="score" class="value">0</div>
+            </div>
+            <div style="width: 70px;"></div>
+        </div>
+        <canvas id="play-area" width="350" height="500"></canvas>
+    </div>
+
+    <div id="sidebar">
+        <div class="info-box">
+            <div class="next-title">NEXT 1</div>
+            <canvas id="next1" class="next-canvas" width="80" height="80"></canvas>
+            <div class="next-title" style="margin-top:10px;">NEXT 2</div>
+            <canvas id="next2" class="next-canvas" width="80" height="80"></canvas>
+            <div class="next-title" style="margin-top:10px;">NEXT 3</div>
+            <canvas id="next3" class="next-canvas" width="80" height="80"></canvas>
+        </div>
+    </div>
+
+    <div id="game-over-screen">
+        <h1>GAME OVER</h1>
+        <p>タップしてもう一度プレイ</p>
+    </div>
+</div>
+<script>
+const COLS = 14; 
+const ROWS = 20;
+const BLOCK_SIZE = 25; 
+
+const canvas = document.getElementById('play-area');
+const ctx = canvas.getContext('2d');
+canvas.width = COLS * BLOCK_SIZE;
+canvas.height = ROWS * BLOCK_SIZE;
+
+const nextCanvases = [
+    document.getElementById('next1').getContext('2d'),
+    document.getElementById('next2').getContext('2d'),
+    document.getElementById('next3').getContext('2d')
+];
+
+const SHAPES = [
+    [],
+    [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]], // I型（水色）
+    [[0,1,0],[1,1,1],[0,0,0]],                 // T型（紫）
+    [[0,0,1],[1,1,1],[0,0,0]],                 // L型（オレンジ）
+    [[1,0,0],[1,1,1],[0,0,0]],                 // J型（青）
+    [[1,1],[1,1]],                             // O型（黄）
+    [[1,1,0],[0,1,1],[0,0,0]],                 // Z型（赤）
+    [[0,1,1],[1,1,0],[0,0,0]]                  // S型（緑）
+];
+
+const COLORS = [
+    null,
+    '#00f0f0', 
+    '#a000f0', 
+    '#f0a000', 
+    '#0000f0', 
+    '#f0f000', 
+    '#f00000', 
+    '#00f000'  
+];
+
+let board = [];
+let currentPiece = null;
+let queue = [];
+let score = 0;
+let hiScore = 0; 
+let gameOver = false;
+let dropCounter = 0;
+let dropInterval = 1300; 
+let lastTime = 0;
+
+const keysPressed = {};
+let keyRepeatCounter = 0;
+const KEY_DELAY = 10; 
+const KEY_INTERVAL = 3; 
+
+let softDropCounter = 0;
+const SOFT_DROP_INTERVAL = 50; 
+
+// 【変更箇所】ページを開いた瞬間に、以前セーブされたハイスコアがあれば自動で読み込む
+if (localStorage.getItem('tetris_hiscore')) {
+    hiScore = parseInt(localStorage.getItem('tetris_hiscore'), 10);
+    document.getElementById('hi-score').innerText = hiScore;
+}
+
+function createBoard() {
+    board = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+}
+
+function randomPieceType() {
+    return Math.floor(Math.random() * (SHAPES.length - 1)) + 1;
+}
+
+function refillQueue() {
+    while (queue.length < 4) {
+        queue.push(randomPieceType());
+    }
+}
+
+function spawnPiece() {
+    refillQueue();
+    const type = queue.shift();
+    refillQueue(); 
+    
+    currentPiece = {
+        type: type,
+        matrix: SHAPES[type],
+        x: Math.floor((COLS - SHAPES[type].length) / 2),
+        y: 0
+    };
+
+    if (collide(board, currentPiece)) {
+        gameOver = true;
+        document.getElementById('game-over-screen').style.display = 'flex';
+    }
+}
+
+function collide(board, piece) {
+    const m = piece.matrix;
+    const o = { x: piece.x, y: piece.y };
+    for (let r = 0; r < m.length; ++r) {
+        for (let c = 0; c < m[r].length; ++c) {
+            if (m[r][c] !== 0) {
+                if (r + o.y < 0) continue; 
+                
+                if (board[r + o.y] === undefined || 
+                    board[r + o.y][c + o.x] === undefined || 
+                    board[r + o.y][c + o.x] !== 0) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+function merge(board, piece) {
+    piece.matrix.forEach((row, r) => {
+        row.forEach((value, c) => {
+            if (value !== 0) {
+                if (r + piece.y >= 0) {
+                    board[r + piece.y][c + piece.x] = piece.type;
+                }
+            }
+        });
+    });
+}
+
+function sweepRows() {
+    let rowCount = 0;
+    outer: for (let r = ROWS - 1; r >= 0; --r) {
+        for (let c = 0; c < COLS; ++c) {
+            if (board[r][c] === 0) {
+                continue outer;
+            }
+        }
+        board.splice(r, 1);
+        board.unshift(Array(COLS).fill(0));
+        ++r;
+        rowCount++;
+    }
+    if (rowCount > 0) {
+        score += rowCount * 100;
+        document.getElementById('score').innerText = score;
+        
+        // 【変更箇所】ハイスコアを更新した瞬間に自動でセーブする
+        if (score > hiScore) {
+            hiScore = score;
+            document.getElementById('hi-score').innerText = hiScore;
+            localStorage.setItem('tetris_hiscore', hiScore);
+        }
+    }
+}
+
+function rotate(matrix) {
+    const n = matrix.length;
+    let t = Array.from({ length: n }, () => Array(n).fill(0));
+    for (let r = 0; r < n; ++r) {
+        for (let c = 0; c < n; ++c) {
+            t[c][n - 1 - r] = matrix[r][c];
+        }
+    }
+    return t;
+}
+
+function playerRotate() {
+    if (!currentPiece) return;
+    const pos = currentPiece.x;
+    let offset = 1;
+    const originalMatrix = currentPiece.matrix;
+    currentPiece.matrix = rotate(currentPiece.matrix);
+    while (collide(board, currentPiece)) {
+        currentPiece.x += offset;
+        offset = -(offset + (offset > 0 ? 1 : -1));
+        if (Math.abs(offset) > currentPiece.matrix.length) {
+            currentPiece.matrix = originalMatrix;
+            currentPiece.x = pos;
+            return;
+        }
+    }
+}
+
+function playerDrop() {
+    if (!currentPiece) return;
+    currentPiece.y++;
+    if (collide(board, currentPiece)) {
+        currentPiece.y--;
+        merge(board, currentPiece);
+        sweepRows();   
+        spawnPiece();  
+    }
+    dropCounter = 0;
+    softDropCounter = 0;
+}
+
+function playerMove(dir) {
+    if (!currentPiece) return;
+    currentPiece.x += dir;
+    if (collide(board, currentPiece)) {
+        currentPiece.x -= dir;
+    }
+}
+
+function handleInput(deltaTime) {
+    if (gameOver) return;
+    
+    if (keysPressed['ArrowLeft']) {
+        if (keysPressed['ArrowLeft'] === 1 || (keyRepeatCounter >= KEY_DELAY && (keyRepeatCounter - KEY_DELAY) % KEY_INTERVAL === 0)) {
+            playerMove(-1);
+        }
+        keysPressed['ArrowLeft']++;
+    }
+    if (keysPressed['ArrowRight']) {
+        if (keysPressed['ArrowRight'] === 1 || (keyRepeatCounter >= KEY_DELAY && (keyRepeatCounter - KEY_DELAY) % KEY_INTERVAL === 0)) {
+            playerMove(1);
+        }
+        keysPressed['ArrowRight']++;
+    }
+    
+    if (keysPressed['ArrowDown']) {
+        softDropCounter += deltaTime;
+        if (softDropCounter >= SOFT_DROP_INTERVAL) {
+            playerDrop();
+        }
+    }
+
+    if (keysPressed['ArrowLeft'] || keysPressed['ArrowRight']) {
+        keyRepeatCounter++;
+    } else {
+        keyRepeatCounter = 0;
+    }
+}
+
+function draw() {
+    ctx.fillStyle = '#111';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.strokeStyle = '#222';
+    for(let i=0; i<COLS; i++) {
+        ctx.beginPath(); ctx.moveTo(i*BLOCK_SIZE, 0); ctx.lineTo(i*BLOCK_SIZE, canvas.height); ctx.stroke();
+    }
+    for(let j=0; j<ROWS; j++) {
+        ctx.beginPath(); ctx.moveTo(0, j*BLOCK_SIZE); ctx.lineTo(canvas.width, j*BLOCK_SIZE); ctx.stroke();
+    }
+
+    drawMatrix(board, { x: 0, y: 0 }, ctx, BLOCK_SIZE);
+    if (currentPiece) {
+        drawMatrix(currentPiece.matrix, { x: currentPiece.x, y: currentPiece.y }, ctx, BLOCK_SIZE);
+    }
+
+    drawNext();
+}
+
+function drawMatrix(matrix, offset, context, size) {
+    matrix.forEach((row, r) => {
+        row.forEach((value, c) => {
+            if (value !== 0) {
+                context.fillStyle = COLORS[value];
+                context.fillRect((c + offset.x) * size, (r + offset.y) * size, size - 1, size - 1);
+                context.strokeStyle = 'rgba(255,255,255,0.3)';
+                context.strokeRect((c + offset.x) * size, (r + offset.y) * size, size - 1, size - 1);
+            }
+        });
+    });
+}
+
+function drawNext() {
+    nextCanvases.forEach((nCtx, index) => {
+        nCtx.fillStyle = '#111';
+        nCtx.fillRect(0, 0, 80, 80);
+
+        const type = queue[index];
+        if (type) {
+            const matrix = SHAPES[type];
+            const nSize = 15;
+            const offsetX = (80 - matrix.length * nSize) / 2 / nSize;
+            const offsetY = (80 - matrix.length * nSize) / 2 / nSize;
+            drawMatrix(matrix, { x: offsetX, y: offsetY }, nCtx, nSize);
+        }
+    });
+}
+
+function update(time = 0) {
+    if (gameOver) return;
+
+    const deltaTime = time - lastTime;
+    lastTime = time;
+
+    handleInput(deltaTime);
+
+    if (!keysPressed['ArrowDown']) {
+        dropCounter += deltaTime;
+        if (dropCounter > dropInterval) {
+            playerDrop();
+        }
+    }
+
+    draw();
+    requestAnimationFrame(update);
+}
+
+window.addEventListener('keydown', event => {
+    if (gameOver) return;
+    if (event.key === 'ArrowUp') {
+        playerRotate(); 
+    } else if (['ArrowLeft', 'ArrowRight', 'ArrowDown'].includes(event.key)) {
+        if (!keysPressed[event.key]) {
+            keysPressed[event.key] = 1;
+            if (event.key === 'ArrowDown') {
+                playerDrop(); 
+            }
+        }
+        event.preventDefault();
+    }
+});
+
+window.addEventListener('keyup', event => {
+    if (['ArrowLeft', 'ArrowRight', 'ArrowDown'].includes(event.key)) {
+        delete keysPressed[event.key];
+        if (event.key === 'ArrowDown') {
+            softDropCounter = 0;
+        }
+    }
+});
+
+function gameStart() {
+    createBoard();
+    queue = [];
+    score = 0;
+    document.getElementById('score').innerText = score;
+    gameOver = false;
+    document.getElementById('game-over-screen').style.display = 'none';
+    spawnPiece();
+    lastTime = performance.now();
+    update();
+}
+
+document.getElementById('game-over-screen').addEventListener('click', () => {
+    gameStart();
+});
+
+gameStart();
+</script>
+</body>
+</html>
